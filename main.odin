@@ -27,6 +27,51 @@ MAX_ABOARD :: 16
 
 GRAVITY: f32 : 600
 
+Action :: enum {
+	Left,
+	Right,
+	Up,
+	Down,
+	FaceFront,
+	Fire,
+	Bomb,
+}
+
+action_names := [Action]cstring {
+	.Left      = "MOVE LEFT",
+	.Right     = "MOVE RIGHT",
+	.Up        = "CLIMB",
+	.Down      = "DESCEND",
+	.FaceFront = "FACE FRONT",
+	.Fire      = "FIRE",
+	.Bomb      = "DROP BOMB",
+}
+
+DEFAULT_BINDINGS :: [Action]rl.KeyboardKey {
+	.Left      = .LEFT,
+	.Right     = .RIGHT,
+	.Up        = .UP,
+	.Down      = .DOWN,
+	.FaceFront = .LEFT_SHIFT,
+	.Fire      = .RIGHT_SHIFT,
+	.Bomb      = .ENTER,
+}
+
+bindings := DEFAULT_BINDINGS
+
+key_down :: proc(a: Action) -> bool {
+	return bindings[a] != .KEY_NULL && rl.IsKeyDown(bindings[a])
+}
+
+key_pressed :: proc(a: Action) -> bool {
+	return bindings[a] != .KEY_NULL && rl.IsKeyPressed(bindings[a])
+}
+
+key_name :: proc(k: rl.KeyboardKey) -> cstring {
+	if k == .KEY_NULL do return "---"
+	return fmt.ctprintf("%v", k) // Odin enum name, e.g. "RIGHT_SHIFT"
+}
+
 Facing :: enum {
 	Left,
 	Front,
@@ -279,17 +324,17 @@ update_chopper :: proc(dt: f32) {
 	lift: f32 = 1400
 
 	ax, ay: f32
-	if rl.IsKeyDown(.RIGHT) || rl.IsKeyDown(.D) {
+	if key_down(.Right) {
 		ax += thrust
 		ch.face = .Right
 	}
-	if rl.IsKeyDown(.LEFT) || rl.IsKeyDown(.A) {
+	if key_down(.Left) {
 		ax -= thrust
 		ch.face = .Left
 	}
-	if rl.IsKeyDown(.UP) || rl.IsKeyDown(.W) do ay -= lift
-	if rl.IsKeyDown(.DOWN) || rl.IsKeyDown(.S) do ay += lift * 0.6
-	if rl.IsKeyDown(.LEFT_SHIFT) || rl.IsKeyDown(.C) do ch.face = .Front
+	if key_down(.Up) do ay -= lift
+	if key_down(.Down) do ay += lift * 0.6
+	if key_down(.FaceFront) do ch.face = .Front
 
 	// face_t eases toward facing; you can't shoot mid-turn (true to the original feel)
 	target: f32
@@ -337,7 +382,7 @@ update_chopper :: proc(dt: f32) {
 	ch.fire_cd -= dt
 	ch.bomb_cd -= dt
 	turned := abs(ch.face_t) > 0.85 || ch.face == .Front
-	if rl.IsKeyDown(.RIGHT_SHIFT) && ch.fire_cd <= 0 && turned {
+	if key_down(.Fire) && ch.fire_cd <= 0 && turned {
 		if ch.face == .Front {
 			if ch.bomb_cd <= 0 && !ch.landed {
 				append(&g.bombs, Bomb{pos = {ch.pos.x, ch.pos.y + 14}, vel = {ch.vel.x * 0.5, ch.vel.y + 40}})
@@ -353,7 +398,7 @@ update_chopper :: proc(dt: f32) {
 			ch.fire_cd = 0.12
 		}
 	}
-	if rl.IsKeyPressed(.ENTER) && !ch.landed {
+	if key_pressed(.Bomb) && !ch.landed {
 		append(&g.bombs, Bomb{pos = {ch.pos.x, ch.pos.y + 14}, vel = {ch.vel.x * 0.5, ch.vel.y + 40}})
 	}
 }
@@ -1015,7 +1060,16 @@ main :: proc() {
 			center_text("C H O P L I F T E R", 160, 72, {255, 220, 100, 255})
 			center_text("64 hostages are held in 4 barracks across the border.", 270, 24, rl.RAYWHITE)
 			center_text("Blast the barracks open, land, load 16 at a time, fly them home.", 302, 24, rl.RAYWHITE)
-			center_text("ARROWS / WASD fly      SPACE fire      SHIFT face forward (bombs)      B drop bomb", 370, 20, {170, 200, 255, 255})
+			center_text(
+				fmt.ctprintf(
+					"%v/%v/%v/%v fly    %v fire    %v face forward (bombs)    %v drop bomb",
+					key_name(bindings[.Left]), key_name(bindings[.Right]),
+					key_name(bindings[.Up]), key_name(bindings[.Down]),
+					key_name(bindings[.Fire]), key_name(bindings[.FaceFront]),
+					key_name(bindings[.Bomb]),
+				),
+				370, 20, {170, 200, 255, 255},
+			)
 			center_text("Watch the tanks. Don't shoot the people you came to save.", 410, 20, {255, 160, 140, 255})
 			blink := u8(150 + 105 * math.sin(g.time * 4))
 			center_text("PRESS ENTER", 500, 30, {255, 255, 255, blink})
