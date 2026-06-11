@@ -93,7 +93,7 @@ load_bindings :: proc() {
 	loaded := DEFAULT_BINDINGS
 	lines := strings.split_lines(string(data))
 	defer delete(lines)
-	count := 0
+	seen: bit_set[Action]
 	for line in lines {
 		l := strings.trim_space(line)
 		if l == "" do continue
@@ -106,14 +106,14 @@ load_bindings :: proc() {
 		for a in Action {
 			if fmt.tprintf("%v", a) == name {
 				loaded[a] = rl.KeyboardKey(code)
+				seen += {a}
 				matched = true
 				break
 			}
 		}
 		if !matched do return // unknown action: keep defaults
-		count += 1
 	}
-	if count == len(Action) do bindings = loaded
+	if card(seen) == len(Action) do bindings = loaded
 }
 
 Facing :: enum {
