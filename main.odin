@@ -797,6 +797,7 @@ Sfx :: enum {
 	MenuSelect,
 	GameOver,
 	Victory,
+	Rotor,
 }
 
 sfx: [Sfx]rl.Sound
@@ -889,10 +890,35 @@ init_sfx :: proc() {
 		silence(&buf, 0.02)
 	}
 	build_sfx(&buf, .Victory)
+
+	// rotor: seamless 1 s loop — 48 Hz square chopped by a 12 Hz thump.
+	// both frequencies are whole cycles per second, so the loop point is silent-click-free.
+	for i in 0 ..< SAMPLE_RATE {
+		t := f32(i) / SAMPLE_RATE
+		carrier: f32 = math.mod(t * 48, 1) < 0.5 ? 1 : -1
+		thump := 0.55 + 0.45 * math.sin(t * 12 * 2 * math.PI)
+		append(&buf, i16(carrier * thump * 0.5 * 32000))
+	}
+	build_sfx(&buf, .Rotor)
 }
 
 play_sfx :: proc(id: Sfx) {
 	if audio_ok do rl.PlaySound(sfx[id])
+}
+
+// keeps the rotor loop running while flying; quiet thump when parked,
+// pitch and volume rise with throttle. Stops on death or leaving Playing.
+update_rotor_sfx :: proc() {
+	if !audio_ok do return
+	ch := &g.ch
+	if g.phase == .Playing && ch.alive {
+		if !rl.IsSoundPlaying(sfx[.Rotor]) do rl.PlaySound(sfx[.Rotor])
+		power := clamp((abs(ch.vel.x) + abs(ch.vel.y)) / 400, 0, 1)
+		rl.SetSoundVolume(sfx[.Rotor], ch.landed ? 0.16 : 0.26 + 0.14 * power)
+		rl.SetSoundPitch(sfx[.Rotor], 0.9 + 0.25 * power)
+	} else if rl.IsSoundPlaying(sfx[.Rotor]) {
+		rl.StopSound(sfx[.Rotor])
+	}
 }
 
 // ---------------------------------------------------------------- drawing
@@ -1297,6 +1323,8 @@ main :: proc() {
 			g.msg_t -= dt
 			g.shake = max(g.shake - dt * 30, 0)
 		}
+
+		update_rotor_sfx()
 
 		// camera leads ahead of the chopper's facing
 		lead: f32 = g.ch.face == .Right ? 200 : (g.ch.face == .Left ? -200 : 0)
