@@ -1,3 +1,5 @@
 choplifter
 *.png
+!screenshot.png
+!screenshot2.png
 choplifter.keys
