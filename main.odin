@@ -308,6 +308,7 @@ flash_msg :: proc(m: cstring) {
 // ---------------------------------------------------------------- particles
 
 boom :: proc(p: rl.Vector2, big: bool) {
+	play_sfx(.Explosion)
 	n := big ? 70 : 30
 	for _ in 0 ..< n {
 		a := rand.float32_range(0, 6.2832)
@@ -362,7 +363,10 @@ update_chopper :: proc(dt: f32) {
 		ch.dead_timer -= dt
 		if ch.dead_timer <= 0 {
 			if g.lives > 0 do spawn_chopper()
-			else do g.phase = .GameOver
+			else {
+				g.phase = .GameOver
+				play_sfx(.GameOver)
+			}
 		}
 		return
 	}
@@ -436,6 +440,7 @@ update_chopper :: proc(dt: f32) {
 			if ch.bomb_cd <= 0 && !ch.landed {
 				append(&g.bombs, Bomb{pos = {ch.pos.x, ch.pos.y + 14}, vel = {ch.vel.x * 0.5, ch.vel.y + 40}})
 				ch.bomb_cd = 0.35
+				play_sfx(.BombDrop)
 			}
 		} else {
 			d: f32 = ch.face == .Right ? 1 : -1
@@ -445,10 +450,12 @@ update_chopper :: proc(dt: f32) {
 				life = 1.2,
 			})
 			ch.fire_cd = 0.12
+			play_sfx(.Shoot)
 		}
 	}
 	if key_pressed(.Bomb) && !ch.landed {
 		append(&g.bombs, Bomb{pos = {ch.pos.x, ch.pos.y + 14}, vel = {ch.vel.x * 0.5, ch.vel.y + 40}})
+		play_sfx(.BombDrop)
 	}
 }
 
@@ -539,6 +546,7 @@ update_hostages :: proc(dt: f32) {
 			if h.timer <= 0 && g.aboard < MAX_ABOARD {
 				h.state = .Aboard
 				g.aboard += 1
+				play_sfx(.Pickup)
 			}
 		case .Disembark:
 			h.dir = h.pos.x > BASE_X - 250 ? -1 : 1
@@ -546,6 +554,7 @@ update_hostages :: proc(dt: f32) {
 			if abs(h.pos.x - (BASE_X - 250)) < 12 {
 				h.state = .Safe
 				g.saved += 1
+				play_sfx(.Rescue)
 				check_end()
 			}
 		}
@@ -595,6 +604,7 @@ update_enemies :: proc(dt: f32) {
 			if (h.state == .Running || h.state == .Waving) && abs(h.pos.x - t.x) < 22 {
 				h.state = .Dead
 				g.dead += 1
+				play_sfx(.HostageDeath)
 				puff({h.pos.x, h.pos.y - 8}, {200, 40, 40, 255}, 12)
 				flash_msg("HOSTAGE LOST!")
 				check_end()
@@ -707,6 +717,7 @@ update_projectiles :: proc(dt: f32) {
 				   abs(h.pos.x - b.pos.x) < 50 {
 					h.state = .Dead
 					g.dead += 1
+					play_sfx(.HostageDeath)
 					flash_msg("YOU BOMBED A HOSTAGE!")
 					check_end()
 				}
@@ -731,6 +742,7 @@ update_projectiles :: proc(dt: f32) {
 				if (h.state == .Running || h.state == .Waving) && abs(h.pos.x - s.pos.x) < 25 {
 					h.state = .Dead
 					g.dead += 1
+					play_sfx(.HostageDeath)
 					flash_msg("HOSTAGE LOST!")
 					check_end()
 				}
@@ -762,8 +774,125 @@ damage_building :: proc(b: ^Building) {
 
 check_end :: proc() {
 	if g.saved + g.dead >= TOTAL_HOSTAGES {
-		g.phase = g.saved == TOTAL_HOSTAGES ? .Victory : (g.saved >= 40 ? .Victory : .GameOver)
+		if g.saved >= 40 {
+			g.phase = .Victory
+			play_sfx(.Victory)
+		} else {
+			g.phase = .GameOver
+			play_sfx(.GameOver)
+		}
 	}
+}
+
+// ---------------------------------------------------------------- audio
+
+Sfx :: enum {
+	Shoot,
+	BombDrop,
+	Explosion,
+	Pickup,
+	Rescue,
+	HostageDeath,
+	MenuMove,
+	MenuSelect,
+	GameOver,
+	Victory,
+}
+
+sfx: [Sfx]rl.Sound
+audio_ok: bool
+
+SAMPLE_RATE :: 22050
+
+// Append `dur` seconds of a square tone sweeping f0->f1 Hz with exponential
+// decay. noise=true replaces the oscillator with white noise (for explosions).
+synth_seg :: proc(buf: ^[dynamic]i16, f0, f1, dur, vol: f32, noise := false) {
+	n := int(dur * SAMPLE_RATE)
+	phase: f32
+	for i in 0 ..< n {
+		t := f32(i) / f32(n)
+		env := math.exp(-4 * t)
+		s: f32
+		if noise {
+			s = rand.float32_range(-1, 1)
+		} else {
+			freq := f0 + (f1 - f0) * t
+			phase += freq / SAMPLE_RATE
+			s = math.mod(phase, 1) < 0.5 ? 1 : -1 // square
+		}
+		append(buf, i16(s * env * vol * 32000))
+	}
+}
+
+silence :: proc(buf: ^[dynamic]i16, dur: f32) {
+	for _ in 0 ..< int(dur * SAMPLE_RATE) do append(buf, 0)
+}
+
+make_sound :: proc(buf: []i16) -> rl.Sound {
+	w := rl.Wave {
+		frameCount = u32(len(buf)),
+		sampleRate = SAMPLE_RATE,
+		sampleSize = 16,
+		channels   = 1,
+		data       = raw_data(buf),
+	}
+	return rl.LoadSoundFromWave(w) // copies the data
+}
+
+build_sfx :: proc(buf: ^[dynamic]i16, id: Sfx) {
+	sfx[id] = make_sound(buf[:])
+	clear(buf)
+}
+
+init_sfx :: proc() {
+	rl.InitAudioDevice()
+	audio_ok = rl.IsAudioDeviceReady()
+	if !audio_ok do return
+
+	buf: [dynamic]i16
+	defer delete(buf)
+
+	synth_seg(&buf, 1200, 300, 0.09, 0.35)               // zap
+	build_sfx(&buf, .Shoot)
+
+	synth_seg(&buf, 900, 150, 0.5, 0.25)                 // falling whistle
+	build_sfx(&buf, .BombDrop)
+
+	synth_seg(&buf, 0, 0, 0.6, 0.6, noise = true)        // boom
+	build_sfx(&buf, .Explosion)
+
+	synth_seg(&buf, 400, 900, 0.12, 0.3)                 // rising blip
+	build_sfx(&buf, .Pickup)
+
+	for f in ([3]f32{523, 659, 784}) {                   // C5 E5 G5
+		synth_seg(&buf, f, f, 0.09, 0.3)
+	}
+	build_sfx(&buf, .Rescue)
+
+	synth_seg(&buf, 200, 60, 0.25, 0.4)                  // low thud
+	build_sfx(&buf, .HostageDeath)
+
+	synth_seg(&buf, 700, 700, 0.04, 0.2)                 // tiny blip
+	build_sfx(&buf, .MenuMove)
+
+	synth_seg(&buf, 700, 1100, 0.08, 0.25)               // brighter blip
+	build_sfx(&buf, .MenuSelect)
+
+	for f in ([4]f32{392, 330, 262, 196}) {              // descending sad
+		synth_seg(&buf, f, f, 0.18, 0.35)
+		silence(&buf, 0.03)
+	}
+	build_sfx(&buf, .GameOver)
+
+	for f in ([5]f32{392, 523, 659, 784, 1047}) {        // ascending jingle
+		synth_seg(&buf, f, f, 0.12, 0.35)
+		silence(&buf, 0.02)
+	}
+	build_sfx(&buf, .Victory)
+}
+
+play_sfx :: proc(id: Sfx) {
+	if audio_ok do rl.PlaySound(sfx[id])
 }
 
 // ---------------------------------------------------------------- drawing
@@ -1052,14 +1181,21 @@ update_keyconfig :: proc() {
 		return
 	}
 
-	if rl.IsKeyPressed(.UP)   do g.cfg_sel = (g.cfg_sel + NUM_CFG_ROWS - 1) % NUM_CFG_ROWS
-	if rl.IsKeyPressed(.DOWN) do g.cfg_sel = (g.cfg_sel + 1) % NUM_CFG_ROWS
+	if rl.IsKeyPressed(.UP) {
+		g.cfg_sel = (g.cfg_sel + NUM_CFG_ROWS - 1) % NUM_CFG_ROWS
+		play_sfx(.MenuMove)
+	}
+	if rl.IsKeyPressed(.DOWN) {
+		g.cfg_sel = (g.cfg_sel + 1) % NUM_CFG_ROWS
+		play_sfx(.MenuMove)
+	}
 	if rl.IsKeyPressed(.ESCAPE) {
 		save_bindings()
 		g.phase = .Title
 		return
 	}
 	if rl.IsKeyPressed(.ENTER) {
+		play_sfx(.MenuSelect)
 		switch g.cfg_sel {
 		case len(Action): // RESET DEFAULTS
 			bindings = DEFAULT_BINDINGS
@@ -1109,6 +1245,8 @@ main :: proc() {
 	rl.SetTargetFPS(60)
 	rl.SetExitKey(.KEY_NULL)
 	load_bindings()
+	init_sfx()
+	defer rl.CloseAudioDevice()
 	defer rl.CloseWindow()
 
 	init_stars()
@@ -1121,9 +1259,16 @@ main :: proc() {
 
 		switch g.phase {
 		case .Title:
-			if rl.IsKeyPressed(.UP)   do g.menu_sel = (g.menu_sel + 2) % 3
-			if rl.IsKeyPressed(.DOWN) do g.menu_sel = (g.menu_sel + 1) % 3
+			if rl.IsKeyPressed(.UP) {
+				g.menu_sel = (g.menu_sel + 2) % 3
+				play_sfx(.MenuMove)
+			}
+			if rl.IsKeyPressed(.DOWN) {
+				g.menu_sel = (g.menu_sel + 1) % 3
+				play_sfx(.MenuMove)
+			}
 			if rl.IsKeyPressed(.ENTER) {
+				play_sfx(.MenuSelect)
 				switch g.menu_sel {
 				case 0:
 					reset_game()
