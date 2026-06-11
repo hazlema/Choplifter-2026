@@ -80,8 +80,8 @@ KEYS_FILE :: "choplifter.keys"
 save_bindings :: proc() {
 	sb := strings.builder_make()
 	defer strings.builder_destroy(&sb)
-	for k, a in bindings {
-		fmt.sbprintf(&sb, "%v=%d\n", a, int(k))
+	for key, action in bindings {
+		fmt.sbprintf(&sb, "%v=%d\n", action, int(key))
 	}
 	_ = os.write_entire_file(KEYS_FILE, sb.buf[:])
 }
