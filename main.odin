@@ -205,6 +205,7 @@ Particle :: struct {
 
 GamePhase :: enum {
 	Title,
+	KeyConfig,
 	Playing,
 	GameOver,
 	Victory,
@@ -233,6 +234,10 @@ Game :: struct {
 	star_tw:     [140]f32,
 	msg:         cstring,
 	msg_t:       f32,
+	menu_sel:    int, // title menu selection
+	cfg_sel:     int, // key-config row selection
+	cfg_waiting: bool, // true while waiting for a key press to rebind
+	quit:        bool,
 }
 
 g: Game
@@ -1027,12 +1032,16 @@ center_text :: proc(t: cstring, y: f32, size: f32, col: rl.Color) {
 	rl.DrawTextEx(rl.GetFontDefault(), t, {(SCREEN_W - w) / 2, y}, size, size / 10, col)
 }
 
+update_keyconfig :: proc() {}
+draw_keyconfig   :: proc() {}
+
 // ---------------------------------------------------------------- main
 
 main :: proc() {
 	rl.SetConfigFlags({.VSYNC_HINT, .MSAA_4X_HINT})
 	rl.InitWindow(SCREEN_W, SCREEN_H, "CHOPLIFTER — Odin + raylib")
 	rl.SetTargetFPS(60)
+	rl.SetExitKey(.KEY_NULL)
 	load_bindings()
 	defer rl.CloseWindow()
 
@@ -1040,12 +1049,30 @@ main :: proc() {
 	reset_game()
 	g.phase = .Title
 
-	for !rl.WindowShouldClose() {
+	for !rl.WindowShouldClose() && !g.quit {
 		dt := min(rl.GetFrameTime(), 1.0 / 30.0)
 		g.time += dt
 
 		switch g.phase {
-		case .Title, .GameOver, .Victory:
+		case .Title:
+			if rl.IsKeyPressed(.UP)   do g.menu_sel = (g.menu_sel + 2) % 3
+			if rl.IsKeyPressed(.DOWN) do g.menu_sel = (g.menu_sel + 1) % 3
+			if rl.IsKeyPressed(.ENTER) {
+				switch g.menu_sel {
+				case 0:
+					reset_game()
+					g.phase = .Playing
+				case 1:
+					g.cfg_sel = 0
+					g.cfg_waiting = false
+					g.phase = .KeyConfig
+				case 2:
+					g.quit = true
+				}
+			}
+		case .KeyConfig:
+			update_keyconfig()
+		case .GameOver, .Victory:
 			if rl.IsKeyPressed(.ENTER) || rl.IsKeyPressed(.SPACE) {
 				reset_game()
 				g.phase = .Playing
@@ -1116,8 +1143,19 @@ main :: proc() {
 				370, 20, {170, 200, 255, 255},
 			)
 			center_text("Watch the tanks. Don't shoot the people you came to save.", 410, 20, {255, 160, 140, 255})
-			blink := u8(150 + 105 * math.sin(g.time * 4))
-			center_text("PRESS ENTER", 500, 30, {255, 255, 255, blink})
+			items := [3]cstring{"PLAY", "CONFIGURE KEYS", "QUIT"}
+			for item, i in items {
+				col := rl.Color{170, 170, 190, 255}
+				if i == g.menu_sel {
+					blink := u8(150 + 105 * math.sin(g.time * 4))
+					col = {255, 255, 255, blink}
+					center_text(fmt.ctprintf("> %s <", item), 470 + f32(i) * 44, 30, col)
+				} else {
+					center_text(item, 470 + f32(i) * 44, 30, col)
+				}
+			}
+		case .KeyConfig:
+			draw_keyconfig()
 		case .GameOver:
 			rl.DrawRectangle(0, 0, SCREEN_W, SCREEN_H, {30, 0, 0, 170})
 			center_text("MISSION FAILED", 220, 60, {255, 90, 70, 255})
