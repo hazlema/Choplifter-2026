@@ -1032,8 +1032,74 @@ center_text :: proc(t: cstring, y: f32, size: f32, col: rl.Color) {
 	rl.DrawTextEx(rl.GetFontDefault(), t, {(SCREEN_W - w) / 2, y}, size, size / 10, col)
 }
 
-update_keyconfig :: proc() {}
-draw_keyconfig   :: proc() {}
+NUM_CFG_ROWS :: len(Action) + 2 // actions + reset + back
+
+update_keyconfig :: proc() {
+	if g.cfg_waiting {
+		k := rl.GetKeyPressed()
+		if k == .KEY_NULL do return
+		if k == .ESCAPE { // cancel rebind
+			g.cfg_waiting = false
+			return
+		}
+		a := Action(g.cfg_sel)
+		// steal the key from any action that already uses it
+		for &b in bindings {
+			if b == k do b = .KEY_NULL
+		}
+		bindings[a] = k
+		g.cfg_waiting = false
+		return
+	}
+
+	if rl.IsKeyPressed(.UP)   do g.cfg_sel = (g.cfg_sel + NUM_CFG_ROWS - 1) % NUM_CFG_ROWS
+	if rl.IsKeyPressed(.DOWN) do g.cfg_sel = (g.cfg_sel + 1) % NUM_CFG_ROWS
+	if rl.IsKeyPressed(.ESCAPE) {
+		save_bindings()
+		g.phase = .Title
+		return
+	}
+	if rl.IsKeyPressed(.ENTER) {
+		switch g.cfg_sel {
+		case len(Action): // RESET DEFAULTS
+			bindings = DEFAULT_BINDINGS
+		case len(Action) + 1: // BACK
+			save_bindings()
+			g.phase = .Title
+		case: // an action row
+			g.cfg_waiting = true
+		}
+	}
+}
+
+draw_keyconfig :: proc() {
+	rl.DrawRectangle(0, 0, SCREEN_W, SCREEN_H, {0, 0, 20, 200})
+	center_text("CONFIGURE KEYS", 90, 48, {255, 220, 100, 255})
+	center_text("UP/DOWN select   ENTER rebind   ESC back", 150, 20, {170, 200, 255, 255})
+
+	y: f32 = 220
+	for a in Action {
+		i := int(a)
+		sel := i == g.cfg_sel
+		col := sel ? rl.Color{255, 255, 255, 255} : rl.Color{170, 170, 190, 255}
+		label := action_names[a]
+		val := key_name(bindings[a])
+		if sel && g.cfg_waiting {
+			blink := u8(150 + 105 * math.sin(g.time * 6))
+			val = "PRESS A KEY..."
+			col = {255, 220, 100, blink}
+		}
+		rl.DrawTextEx(rl.GetFontDefault(), label, {f32(SCREEN_W) / 2 - 280, y}, 26, 2.6, col)
+		rl.DrawTextEx(rl.GetFontDefault(), val, {f32(SCREEN_W) / 2 + 60, y}, 26, 2.6, col)
+		if sel do rl.DrawTextEx(rl.GetFontDefault(), ">", {f32(SCREEN_W) / 2 - 320, y}, 26, 2.6, col)
+		y += 40
+	}
+	y += 20
+	reset_col := g.cfg_sel == len(Action) ? rl.RAYWHITE : rl.Color{170, 170, 190, 255}
+	back_col := g.cfg_sel == len(Action) + 1 ? rl.RAYWHITE : rl.Color{170, 170, 190, 255}
+	center_text("RESET DEFAULTS", y, 26, reset_col)
+	center_text("BACK", y + 44, 26, back_col)
+}
 
 // ---------------------------------------------------------------- main
 
