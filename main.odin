@@ -9,6 +9,9 @@ package choplifter
 import "core:fmt"
 import "core:math"
 import "core:math/rand"
+import "core:os"
+import "core:strconv"
+import "core:strings"
 import rl "vendor:raylib"
 import rlgl "vendor:raylib/rlgl"
 
@@ -70,6 +73,47 @@ key_pressed :: proc(a: Action) -> bool {
 key_name :: proc(k: rl.KeyboardKey) -> cstring {
 	if k == .KEY_NULL do return "---"
 	return fmt.ctprintf("%v", k) // Odin enum name, e.g. "RIGHT_SHIFT"
+}
+
+KEYS_FILE :: "choplifter.keys"
+
+save_bindings :: proc() {
+	sb := strings.builder_make()
+	defer strings.builder_destroy(&sb)
+	for k, a in bindings {
+		fmt.sbprintf(&sb, "%v=%d\n", a, int(k))
+	}
+	_ = os.write_entire_file(KEYS_FILE, sb.buf[:])
+}
+
+load_bindings :: proc() {
+	data, read_err := os.read_entire_file_from_path(KEYS_FILE, context.allocator)
+	if read_err != nil do return // no file: keep defaults
+	defer delete(data)
+	loaded := DEFAULT_BINDINGS
+	lines := strings.split_lines(string(data))
+	defer delete(lines)
+	count := 0
+	for line in lines {
+		l := strings.trim_space(line)
+		if l == "" do continue
+		eq := strings.index_byte(l, '=')
+		if eq < 0 do return // corrupt: keep defaults
+		name := l[:eq]
+		code, code_ok := strconv.parse_int(l[eq + 1:])
+		if !code_ok do return
+		matched := false
+		for a in Action {
+			if fmt.tprintf("%v", a) == name {
+				loaded[a] = rl.KeyboardKey(code)
+				matched = true
+				break
+			}
+		}
+		if !matched do return // unknown action: keep defaults
+		count += 1
+	}
+	if count == len(Action) do bindings = loaded
 }
 
 Facing :: enum {
@@ -989,6 +1033,7 @@ main :: proc() {
 	rl.SetConfigFlags({.VSYNC_HINT, .MSAA_4X_HINT})
 	rl.InitWindow(SCREEN_W, SCREEN_H, "CHOPLIFTER — Odin + raylib")
 	rl.SetTargetFPS(60)
+	load_bindings()
 	defer rl.CloseWindow()
 
 	init_stars()
